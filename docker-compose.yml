@@ -1,0 +1,93 @@
+# Local Zitadel for dev.
+#
+# Brings up:
+#   - Postgres (internal only)
+#   - Zitadel on http://localhost:8083
+#
+# First-boot seeds:
+#   - Org "BlockOS"
+#   - Human admin: admin@blockos.local / Password1!  (PasswordChangeRequired: false)
+#   - Machine service-account "init-sa" with a JWT key written to
+#     ./machinekey/zitadel-init.json — init.sh uses this to create the
+#     Studio OIDC app programmatically.
+#
+# Teardown:   docker compose down -v     (wipes Postgres + machinekey)
+
+services:
+  zitadel-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: zitadel
+    volumes:
+      - zitadel-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d zitadel"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:v2.66.1
+    restart: on-failure
+    command:
+      - start-from-init
+      - --masterkey
+      - MasterkeyNeedsToBe32Characters!!
+      - --tlsMode
+      - disabled
+    depends_on:
+      zitadel-db:
+        condition: service_healthy
+    environment:
+      # ── Database ────────────────────────────────────────────────
+      ZITADEL_DATABASE_POSTGRES_HOST: zitadel-db
+      ZITADEL_DATABASE_POSTGRES_PORT: "5432"
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: postgres
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: postgres
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: postgres
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: postgres
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+
+      # ── External URL ────────────────────────────────────────────
+      ZITADEL_EXTERNALSECURE: "false"
+      ZITADEL_EXTERNALDOMAIN: localhost
+      ZITADEL_EXTERNALPORT: "8083"
+      ZITADEL_PORT: "8080"
+      ZITADEL_TLS_ENABLED: "false"
+
+      # ── First-instance seed ─────────────────────────────────────
+      ZITADEL_FIRSTINSTANCE_ORG_NAME: BlockOS
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: admin@blockos.local
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_FIRSTNAME: Admin
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME: User
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: admin@blockos.local
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: "Password1!"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "false"
+
+      # Machine service-account → JWT key file written to volume for init.sh
+      ZITADEL_FIRSTINSTANCE_MACHINEKEYPATH: /machinekey/zitadel-init.json
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: init-sa
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: Init Service Account
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINEKEY_TYPE: "1"  # 1 = JSON key
+
+      # ── Debug logging for login handler ────────────────────────
+      ZITADEL_LOG_LEVEL: debug
+    ports:
+      - "8083:8080"
+    volumes:
+      - ./machinekey:/machinekey
+    healthcheck:
+      test: ["CMD", "/app/zitadel", "ready", "--config", "/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+volumes:
+  zitadel-db:
